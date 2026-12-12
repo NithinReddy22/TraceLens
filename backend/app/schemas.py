@@ -145,6 +145,26 @@ class EvaluationRunCreate(BaseModel):
     use_llm_judge: bool = True
     judge_provider_id: str | None = None
     judge_model_name: str | None = None
+    concurrency: int = Field(default=4, ge=1, le=32)
+
+
+class EvaluationJobOut(BaseModel):
+    id: str
+    run_id: str
+    status: str
+    worker_id: str | None
+    attempt: int
+    max_attempts: int
+    concurrency: int
+    heartbeat_at: datetime | None
+    lease_expires_at: datetime | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    last_error: str | None
+    metrics_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+    model_config = {"from_attributes": True}
 
 
 class EvaluationResultOut(BaseModel):
@@ -191,6 +211,7 @@ class EvaluationRunOut(BaseModel):
     created_at: datetime
     completed_at: datetime | None
     results: list[EvaluationResultOut] = []
+    job: EvaluationJobOut | None = None
     model_config = {"from_attributes": True}
 
 

@@ -5,9 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.models import Dataset, EvaluationRun, PromptVersion
-from app.schemas import CompareRequest, EvaluationRunCreate, EvaluationRunOut
+from app.models import Dataset, EvaluationJob, EvaluationRun, PromptVersion
+from app.schemas import CompareRequest, EvaluationJobOut, EvaluationRunCreate, EvaluationRunOut
 from app.services.runner import execute_evaluation_run, get_default_project, resolve_provider
+from app.services.worker import enqueue_evaluation_job
 
 router = APIRouter(prefix="/api/evaluations", tags=["Evaluations"])
 
@@ -16,9 +17,93 @@ router = APIRouter(prefix="/api/evaluations", tags=["Evaluations"])
 def list_evaluations(db: Session = Depends(get_db)):
     return (
         db.query(EvaluationRun)
-        .options(joinedload(EvaluationRun.results))
+        .options(joinedload(EvaluationRun.results), joinedload(EvaluationRun.job))
         .order_by(EvaluationRun.created_at.desc())
         .all()
+    )
+
+
+@router.get("/jobs", response_model=list[EvaluationJobOut])
+def list_evaluation_jobs(db: Session = Depends(get_db)):
+    return db.query(EvaluationJob).order_by(EvaluationJob.created_at.desc()).all()
+
+
+@router.get("/jobs/{job_id}", response_model=EvaluationJobOut)
+def get_evaluation_job(job_id: str, db: Session = Depends(get_db)):
+    job = db.query(EvaluationJob).filter(EvaluationJob.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Evaluation job not found")
+    return job
+
+
+@router.post("/jobs/{job_id}/cancel", response_model=EvaluationJobOut)
+def cancel_evaluation_job(job_id: str, db: Session = Depends(get_db)):
+    job = db.query(EvaluationJob).filter(EvaluationJob.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Evaluation job not found")
+    if job.status in ("completed", "failed", "cancelled"):
+        return job
+    job.status = "cancelled"
+    job.lease_expires_at = None
+    run = db.query(EvaluationRun).filter(EvaluationRun.id == job.run_id).first()
+    if run and run.status in ("queued", "running"):
+        run.status = "cancelled"
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+@router.post("/jobs/{job_id}/retry", response_model=EvaluationJobOut)
+def retry_evaluation_job(job_id: str, db: Session = Depends(get_db)):
+    job = db.query(EvaluationJob).filter(EvaluationJob.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Evaluation job not found")
+    if job.status not in ("failed", "cancelled"):
+        raise HTTPException(status_code=400, detail=f"Cannot retry job in '{job.status}' state")
+    job.status = "queued"
+    job.attempt = 0
+    job.worker_id = None
+    job.lease_expires_at = None
+    job.finished_at = None
+    job.last_error = None
+    run = db.query(EvaluationRun).filter(EvaluationRun.id == job.run_id).first()
+    if run:
+        run.status = "queued"
+        run.completed_at = None
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+@router.post("/async", response_model=EvaluationJobOut, status_code=202)
+def enqueue_async_evaluation(payload: EvaluationRunCreate, db: Session = Depends(get_db)):
+    project = get_default_project(db)
+    pv = db.query(PromptVersion).filter(PromptVersion.id == payload.prompt_version_id).first()
+    if not pv:
+        raise HTTPException(status_code=404, detail="Prompt version not found")
+    ds = db.query(Dataset).options(joinedload(Dataset.test_cases)).filter(Dataset.id == payload.dataset_id).first()
+    if not ds:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    if not ds.test_cases:
+        raise HTTPException(status_code=400, detail="Dataset has no test cases to evaluate.")
+
+    _, _, is_demo = resolve_provider(db, payload.provider_id)
+    judge_provider_id = (payload.judge_provider_id or payload.provider_id) if payload.use_llm_judge else None
+    judge_model = (payload.judge_model_name or payload.model_name) if payload.use_llm_judge else None
+
+    return enqueue_evaluation_job(
+        db,
+        project_id=project.id,
+        name=payload.name,
+        prompt_version=pv,
+        dataset=ds,
+        provider_id=payload.provider_id,
+        model_name=payload.model_name,
+        is_demo=is_demo,
+        use_llm_judge=payload.use_llm_judge,
+        judge_provider_id=judge_provider_id,
+        judge_model_name=judge_model,
+        concurrency=payload.concurrency,
     )
 
 
@@ -26,7 +111,7 @@ def list_evaluations(db: Session = Depends(get_db)):
 def get_evaluation(run_id: str, db: Session = Depends(get_db)):
     run = (
         db.query(EvaluationRun)
-        .options(joinedload(EvaluationRun.results))
+        .options(joinedload(EvaluationRun.results), joinedload(EvaluationRun.job))
         .filter(EvaluationRun.id == run_id)
         .first()
     )

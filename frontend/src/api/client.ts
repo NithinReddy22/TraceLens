@@ -115,6 +115,20 @@ export const api = {
     use_llm_judge: boolean;
     judge_model_name?: string | null;
   }) => request<EvaluationRun>("/api/evaluations", { method: "POST", body: JSON.stringify(body) }),
+  enqueueAsyncEvaluation: (body: {
+    name: string;
+    prompt_version_id: string;
+    dataset_id: string;
+    provider_id?: string | null;
+    model_name: string;
+    use_llm_judge: boolean;
+    judge_model_name?: string | null;
+    concurrency?: number;
+  }) => request<import("../types").EvaluationJob>("/api/evaluations/async", { method: "POST", body: JSON.stringify(body) }),
+  cancelEvaluationJob: (jobId: string) =>
+    request<import("../types").EvaluationJob>(`/api/evaluations/jobs/${jobId}/cancel`, { method: "POST" }),
+  retryEvaluationJob: (jobId: string) =>
+    request<import("../types").EvaluationJob>(`/api/evaluations/jobs/${jobId}/retry`, { method: "POST" }),
 
   compareConfigs: (body: {
     dataset_id: string;

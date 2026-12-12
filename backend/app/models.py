@@ -124,6 +124,8 @@ class EvaluationRun(Base):
     dataset_id: Mapped[str] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
     provider_id: Mapped[str | None] = mapped_column(ForeignKey("provider_configs.id", ondelete="SET NULL"), nullable=True)
     model_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    use_llm_judge: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    judge_provider_id: Mapped[str | None] = mapped_column(ForeignKey("provider_configs.id", ondelete="SET NULL"), nullable=True)
     judge_model_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
     total_cases: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -142,10 +144,14 @@ class EvaluationRun(Base):
     prompt_version: Mapped["PromptVersion"] = relationship()
     dataset: Mapped["Dataset"] = relationship()
     results: Mapped[list["EvaluationResult"]] = relationship(back_populates="run", cascade="all, delete-orphan")
+    job: Mapped["EvaluationJob | None"] = relationship(back_populates="run", uselist=False, cascade="all, delete-orphan")
 
 
 class EvaluationResult(Base):
     __tablename__ = "evaluation_results"
+    __table_args__ = (
+        UniqueConstraint("run_id", "test_case_id", name="uq_eval_result_run_case"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     run_id: Mapped[str] = mapped_column(ForeignKey("evaluation_runs.id", ondelete="CASCADE"), index=True)
@@ -169,6 +175,31 @@ class EvaluationResult(Base):
     run: Mapped["EvaluationRun"] = relationship(back_populates="results")
     test_case: Mapped["DatasetTestCase"] = relationship()
     execution: Mapped["ModelExecution | None"] = relationship()
+
+
+class EvaluationJob(Base):
+    __tablename__ = "evaluation_jobs"
+    __table_args__ = (
+        Index("ix_eval_jobs_status_lease", "status", "lease_expires_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    run_id: Mapped[str] = mapped_column(ForeignKey("evaluation_runs.id", ondelete="CASCADE"), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False, index=True)
+    worker_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    attempt: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    concurrency: Mapped[int] = mapped_column(Integer, default=4, nullable=False)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metrics_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+    run: Mapped["EvaluationRun"] = relationship(back_populates="job")
 
 
 class ModelExecution(Base):

@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     llm_max_retries: int = 2
     redact_sensitive_traces: bool = False
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    worker_enabled: bool = True
+    worker_concurrency: int = 4
+    worker_poll_interval_seconds: float = 0.25
+    worker_lease_seconds: float = 30.0
+    worker_max_attempts: int = 3
 
     @property
     def cors_origin_list(self) -> list[str]:

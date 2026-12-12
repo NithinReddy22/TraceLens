@@ -47,26 +47,69 @@ export function EvaluationsPage() {
     loadAll();
   }, []);
 
-  async function handleRunEval() {
+  useEffect(() => {
+    const hasActive = runs.some((r) => r.status === "queued" || r.status === "running");
+    if (!hasActive) return;
+    const timer = setInterval(() => {
+      api.listEvaluations().then(setRuns).catch(() => {});
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [runs]);
+
+  async function handleRunEval(asyncMode = true) {
     if (!promptVersionId || !datasetId) return;
     setError(null);
     setRunning(true);
     try {
-      const created = await api.createEvaluation({
-        name: runName.trim() || "Eval Run",
-        prompt_version_id: promptVersionId,
-        dataset_id: datasetId,
-        provider_id: providerId || null,
-        model_name: modelName,
-        use_llm_judge: useJudge,
-        judge_model_name: useJudge ? modelName : null,
-      });
-      setRuns((prev) => [created, ...prev]);
-      setSelectedRunId(created.id);
+      if (asyncMode) {
+        const job = await api.enqueueAsyncEvaluation({
+          name: runName.trim() || "Eval Run",
+          prompt_version_id: promptVersionId,
+          dataset_id: datasetId,
+          provider_id: providerId || null,
+          model_name: modelName,
+          use_llm_judge: useJudge,
+          judge_model_name: useJudge ? modelName : null,
+          concurrency: 4,
+        });
+        const updatedRuns = await api.listEvaluations();
+        setRuns(updatedRuns);
+        setSelectedRunId(job.run_id);
+      } else {
+        const created = await api.createEvaluation({
+          name: runName.trim() || "Eval Run",
+          prompt_version_id: promptVersionId,
+          dataset_id: datasetId,
+          provider_id: providerId || null,
+          model_name: modelName,
+          use_llm_judge: useJudge,
+          judge_model_name: useJudge ? modelName : null,
+        });
+        setRuns((prev) => [created, ...prev]);
+        setSelectedRunId(created.id);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Evaluation failed");
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function handleCancelJob(jobId: string) {
+    try {
+      await api.cancelEvaluationJob(jobId);
+      setRuns(await api.listEvaluations());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Cancel failed");
+    }
+  }
+
+  async function handleRetryJob(jobId: string) {
+    try {
+      await api.retryEvaluationJob(jobId);
+      setRuns(await api.listEvaluations());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Retry failed");
     }
   }
 
@@ -125,8 +168,8 @@ export function EvaluationsPage() {
               <input type="checkbox" checked={useJudge} onChange={(e) => setUseJudge(e.target.checked)} className="accent-indigo-500" />
               LLM Judge
             </label>
-            <Button onClick={handleRunEval} disabled={running || !promptVersionId || !datasetId} className="ml-auto">
-              {running ? "Running..." : "Run Eval"}
+            <Button onClick={() => handleRunEval(true)} disabled={running || !promptVersionId || !datasetId} className="ml-auto">
+              {running ? "Queueing..." : "Run Async"}
             </Button>
           </div>
         </div>
@@ -148,7 +191,12 @@ export function EvaluationsPage() {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-medium">{r.name}</span>
-                  {r.is_demo && <Badge tone="demo">DEMO</Badge>}
+                  <div className="flex items-center gap-1">
+                    <Badge tone={r.status === "completed" ? "success" : r.status === "failed" || r.status === "cancelled" ? "danger" : "warning"}>
+                      {r.status}
+                    </Badge>
+                    {r.is_demo && <Badge tone="demo">DEMO</Badge>}
+                  </div>
                 </div>
                 <div className="mt-1 text-xs text-slate-400">
                   Det: {r.avg_deterministic_score}% · Judge: {r.avg_judge_score ?? "—"}% · {r.avg_latency_ms} ms
@@ -169,13 +217,29 @@ export function EvaluationsPage() {
                   <p className="text-xs text-slate-400">
                     Model: {selectedRun.model_name} · Completed: {selectedRun.completed_cases}/{selectedRun.total_cases} · Est. Cost: ${selectedRun.estimated_cost_usd.toFixed(6)}
                   </p>
+                  {selectedRun.job && (
+                    <p className="mt-1 text-xs text-slate-500">
+                      Job {selectedRun.job.status} (attempt {selectedRun.job.attempt}/{selectedRun.job.max_attempts}, concurrency {selectedRun.job.concurrency})
+                      {selectedRun.job.metrics_json?.throughput_cases_per_sec
+                        ? ` · ${selectedRun.job.metrics_json.throughput_cases_per_sec} cases/s (${selectedRun.job.metrics_json.wall_time_ms} ms)`
+                        : ""}
+                    </p>
+                  )}
                 </div>
-                <a
-                  href={`/api/evaluations/${selectedRun.id}/export?format=csv`}
-                  className="rounded-lg border border-[#2e364a] bg-[#1c2130] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-[#252b3b]"
-                >
-                  Export CSV Report
-                </a>
+                <div className="flex items-center gap-2">
+                  {selectedRun.job && (selectedRun.job.status === "queued" || selectedRun.job.status === "running") && (
+                    <Button onClick={() => handleCancelJob(selectedRun.job!.id)}>Cancel</Button>
+                  )}
+                  {selectedRun.job && (selectedRun.job.status === "failed" || selectedRun.job.status === "cancelled") && (
+                    <Button onClick={() => handleRetryJob(selectedRun.job!.id)}>Retry</Button>
+                  )}
+                  <a
+                    href={`/api/evaluations/${selectedRun.id}/export?format=csv`}
+                    className="rounded-lg border border-[#2e364a] bg-[#1c2130] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-[#252b3b]"
+                  >
+                    Export CSV Report
+                  </a>
+                </div>
               </div>
 
               <div className="space-y-3">

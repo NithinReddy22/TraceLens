@@ -105,6 +105,25 @@ export interface EvaluationRun {
   created_at: string;
   completed_at: string | null;
   results: EvaluationResult[];
+  job?: EvaluationJob | null;
+}
+
+export interface EvaluationJob {
+  id: string;
+  run_id: string;
+  status: string;
+  worker_id: string | null;
+  attempt: number;
+  max_attempts: number;
+  concurrency: number;
+  heartbeat_at: string | null;
+  lease_expires_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  last_error: string | null;
+  metrics_json: Record<string, number>;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface TraceExecutionSummary {

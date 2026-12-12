@@ -8,6 +8,7 @@ from app.config import get_settings
 from app.database import Base, SessionLocal, engine
 from app.routers import analytics, datasets, evaluations, playground, prompts, settings as settings_router, traces
 from app.services.seed import seed_demo_data
+from app.services.worker import EvaluationWorkerPool, recover_stale_jobs
 
 logging.basicConfig(
     level=logging.INFO,
@@ -18,12 +19,28 @@ logging.basicConfig(
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    settings = get_settings()
     db = SessionLocal()
     try:
         seed_demo_data(db)
+        recover_stale_jobs(db)
     finally:
         db.close()
-    yield
+
+    worker: EvaluationWorkerPool | None = None
+    if settings.worker_enabled:
+        worker = EvaluationWorkerPool(
+            SessionLocal,
+            poll_interval_seconds=settings.worker_poll_interval_seconds,
+            lease_seconds=settings.worker_lease_seconds,
+        )
+        worker.start()
+    _app.state.eval_worker = worker
+    try:
+        yield
+    finally:
+        if worker is not None:
+            await worker.stop()
 
 
 app_settings = get_settings()

@@ -28,6 +28,7 @@ TraceLens is a full-stack LLM experimentation, automated evaluation, and observa
 - **Prompt Management & Versioning:** Immutable numbered revisions, side-by-side diff, and 1-click restore.
 - **Evaluation Datasets:** Manual test cases, CSV import/export, dataset revision tracking, and pre-seeded demo suite.
 - **Automated Evaluation Engine:** Deterministic metrics (exact match, keyword coverage, JSON schema validation, completeness) separated clearly from Pydantic-validated **LLM-as-a-judge** scores (correctness, relevance, groundedness, instruction following, hallucination risk).
+- **Async Evaluation Workers & Persistent Job Tracking:** DB-backed `EvaluationJob` queue with optimistic job claiming, bounded `asyncio.Semaphore` concurrency, lease heartbeats, cancellation/retry endpoints, and automatic crash recovery from per-case checkpoints.
 - **Experiment Comparison:** Side-by-side comparison across models, prompt versions, or temperatures with winner summary.
 - **LLM Observability:** Every execution persists a trace (`request_id`, spans, tokens, latency, estimated cost, error classification) with searchable/filterable Trace Explorer.
 - **Cost & Performance Analytics:** Persisted total calls, estimated spend, avg/P50/P95 latency, success/failure rates, and configurable per-1M-token pricing.
@@ -81,13 +82,12 @@ npm test
 - [Evaluation Methodology](docs/evaluation-methodology.md)
 - [Cost and Latency](docs/cost-and-latency.md)
 - [Technical Decisions](docs/technical-decisions.md)
+- [Async Worker Benchmarks](docs/benchmarks.md)
 
 ## Known Limitations
 - Single-user local workspace (schema is structured for future multi-tenant auth).
-- Evaluation runs execute sequentially in-process; large datasets would benefit from a background task queue (e.g., Celery/ARQ).
 - Token counts rely on provider `usage` metadata (or word-based estimates in Mock mode).
 
 ## Roadmap
-- Background worker queue for large-scale async batch evaluations
 - Multi-user RBAC & workspace API keys
 - Prompt-injection & PII classifier guardrails
